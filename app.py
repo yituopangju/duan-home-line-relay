@@ -141,10 +141,50 @@ async def handle_ws(ws):
         try: conn.close()
         except Exception: pass
 
+_usage_cache = {"at": 0, "used": 0}
+def render_usage_bytes():
+    import time, urllib.request, datetime
+    if time.time() - _usage_cache["at"] < 600:
+        return _usage_cache["used"]
+    key = os.environ.get("RENDER_API_KEY", ""); sid = os.environ.get("RENDER_SERVICE_ID", "")
+    used = _usage_cache["used"]
+    if key and sid:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        url = (f"https://api.render.com/v1/metrics/bandwidth?resource={sid}"
+               f"&startTime={start.strftime('%Y-%m-%dT%H:%M:%SZ')}"
+               f"&endTime={now.strftime('%Y-%m-%dT%H:%M:%SZ')}")
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            data = json.load(r)
+        used = int(sum(v["value"] for s in data for v in s["values"]) * 1000 * 1000)
+    _usage_cache.update(at=time.time(), used=used)
+    return used
+
 async def process_request(connection, request):
     path = request.path.split("?")[0]
     if path == WS_PATH:
         return None
+    if path == "/sub-" + str(VLESS_UUID):
+        import base64, datetime
+        loop = asyncio.get_running_loop()
+        try:
+            used = await loop.run_in_executor(None, render_usage_bytes)
+        except Exception:
+            used = 0
+        host = "duan-home-line.onrender.com"
+        link = (f"vless://{VLESS_UUID}@{host}:443?encryption=none&security=tls"
+                f"&sni={host}&type=ws&host={host}&path=%2Fws-sg#TW-SoNet-home-line")
+        now = datetime.datetime.now(datetime.timezone.utc)
+        nxt = (now.replace(day=28) + datetime.timedelta(days=4)).replace(day=1)
+        info = (f"upload=0; download={used}; total={5*1024**3}; "
+                f"expire={int(nxt.timestamp())}")
+        return Response(200, "OK", Headers([
+            ("Content-Type", "text/plain; charset=utf-8"),
+            ("Subscription-Userinfo", info),
+            ("Profile-Title", "home-line"),
+            ("Profile-Update-Interval", "6"),
+        ]), base64.b64encode(link.encode()))
     if path in ("/exit", "/ippure"):
         loop = asyncio.get_running_loop()
         try:
