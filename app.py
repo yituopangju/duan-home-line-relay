@@ -38,24 +38,34 @@ class UrDevice:
         msg = take_string(error.value)
         if msg: raise OSError(msg)
         self.device = self.stack.enter_context(Device(handle))
-        raw.urnet_device_set_connect_location(self.device.handle, json.dumps(
-            {"connect_location_id": {"location_id": LOCATION_ID}}).encode())
+        provider = os.environ.get("UR_PROVIDER_CLIENT_ID", "").strip()
+        loc = ({"connect_location_id": {"client_id": provider}} if provider
+               else {"connect_location_id": {"location_id": LOCATION_ID}})
+        raw.urnet_device_set_connect_location(self.device.handle, json.dumps(loc).encode())
 
     def dial(self, host, port):
         return self.device.dial("tcp", f"{host}:{port}", timeout_millis=30000)
 
-    def exit_info(self):
-        conn = self.device.dial_tls("tcp", "api.bringyour.com:443",
-                                      timeout_millis=30000, server_name="api.bringyour.com")
+    def exit_info(self, host="api.bringyour.com", path="/my-ip-info"):
+        conn = self.device.dial_tls("tcp", f"{host}:443",
+                                      timeout_millis=30000, server_name=host)
         try:
-            conn.write(b"GET /my-ip-info HTTP/1.1\r\nHost: api.bringyour.com\r\nConnection: close\r\n\r\n")
+            conn.write(f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
             chunks = []
             while True:
                 r = conn.read(65535)
                 data = r.data if hasattr(r, "data") else r
                 if not data: break
                 chunks.append(data)
-            body = b"".join(chunks).partition(b"\r\n\r\n")[2]
+            head, _, body = b"".join(chunks).partition(b"\r\n\r\n")
+            if b"chunked" in head.lower():
+                out, rest = b"", body
+                while True:
+                    line, _, rest = rest.partition(b"\r\n")
+                    n = int(line.strip() or b"0", 16)
+                    if n == 0: break
+                    out += rest[:n]; rest = rest[n+2:]
+                body = out
             return json.loads(body)
         finally:
             conn.close()
@@ -135,10 +145,12 @@ async def process_request(connection, request):
     path = request.path.split("?")[0]
     if path == WS_PATH:
         return None
-    if path == "/exit":
+    if path in ("/exit", "/ippure"):
         loop = asyncio.get_running_loop()
         try:
-            info = await asyncio.wait_for(loop.run_in_executor(None, UR.exit_info), 40)
+            args = () if path == "/exit" else ("my.ippure.com", "/v1/info")
+            info = await asyncio.wait_for(
+                loop.run_in_executor(None, lambda: UR.exit_info(*args)), 40)
             body = json.dumps(info).encode()
             return Response(200, "OK", Headers([("Content-Type", "application/json")]), body)
         except Exception as e:
