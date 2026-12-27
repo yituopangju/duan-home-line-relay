@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: duan-home-line
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: python app.py
+    envVars:
+      - key: UR_CLIENT_JWT
+        sync: false
+      - key: UR_INSTANCE_ID
+        sync: false
+      - key: VLESS_UUID
+        sync: false
+      - key: UR_LOCATION_ID
+        value: 018bab1d-72ce-3373-16b8-99bb0c4a4fea
+      - key: WS_PATH
+        value: /ws-sg
