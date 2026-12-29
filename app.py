@@ -174,7 +174,7 @@ async def process_request(connection, request):
             used = 0
         host = "duan-home-line.onrender.com"
         link = (f"vless://{VLESS_UUID}@{host}:443?encryption=none&security=tls"
-                f"&sni={host}&type=ws&host={host}&path=%2Fws-sg#TW-SoNet-home-line")
+                f"&sni={host}&type=ws&host={host}&path=%2Fws-sg#{os.environ.get('NODE_NAME','home-line')}")
         now = datetime.datetime.now(datetime.timezone.utc)
         nxt = (now.replace(day=28) + datetime.timedelta(days=4)).replace(day=1)
         info = (f"upload=0; download={used}; total={5*1024**3}; "
